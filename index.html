@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>The Office Memo Scanner</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.6/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/lucide/0.359.0/umd/lucide.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Inter:wght@400;600;800;900&display=swap');
+        
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100vw;
+            height: 100dvh;
+            background-color: #0f172a;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            touch-action: none;
+            display: flex;
+            justify-content: center;
+        }
+
+        .memo-font { font-family: 'Caveat', cursive; }
+
+        /* Custom Animations */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20% { transform: translateX(-8px) rotate(-2deg); }
+            40% { transform: translateX(8px) rotate(2deg); }
+            60% { transform: translateX(-8px) rotate(-2deg); }
+            80% { transform: translateX(8px) rotate(2deg); }
+        }
+        .anim-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+
+        @keyframes popIn {
+            0% { transform: scale(0); opacity: 0; }
+            70% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .anim-pop { animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+
+        /* The flying item animation from "cabinet" to "employee" */
+        @keyframes flyToHand {
+            0% { 
+                transform: translate(150px, -150px) scale(0) rotate(45deg); 
+                opacity: 0; 
+                box-shadow: 0 0 0px transparent;
+            }
+            30% {
+                opacity: 1;
+                transform: translate(100px, -100px) scale(1.5) rotate(15deg);
+                box-shadow: 0 0 30px 10px rgba(34, 197, 94, 0.8);
+                background-color: white;
+                border-radius: 50%;
+            }
+            100% { 
+                transform: translate(0px, 0px) scale(1) rotate(0deg); 
+                opacity: 1; 
+                box-shadow: 0 0 15px 5px rgba(34, 197, 94, 0.6);
+                background-color: white;
+                border-radius: 50%;
+            }
+        }
+        .anim-fly {
+            animation: flyToHand 1.2s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+            position: absolute;
+            z-index: 50;
+            padding: 12px;
+        }
+
+        .memo-paper {
+            background-color: #f8fafc;
+            background-image: repeating-linear-gradient(transparent, transparent 27px, #e2e8f0 28px);
+            background-attachment: local;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+        
+        .acme-logo {
+            background: #1e293b;
+            color: white;
+            padding: 2px 12px;
+            border-radius: 12px 0 12px 0;
+            font-weight: 900;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body>
+    <div id="root" class="w-full h-full max-w-md bg-slate-100 relative flex flex-col overflow-hidden shadow-2xl mx-auto"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = window.React;
+
+        // --- Audio Engine ---
+        const AudioEngine = {
+            playSuccess: () => {
+                try {
+                    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    // Play a happy double chime
+                    const playNote = (freq, startTime, duration) => {
+                        const osc = ctx.createOscillator();
+                        const gain = ctx.createGain();
+                        osc.type = 'sine';
+                        osc.frequency.setValueAtTime(freq, ctx.currentTime + startTime);
+                        
+                        gain.gain.setValueAtTime(0, ctx.currentTime + startTime);
+                        gain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + startTime + 0.05);
+                        gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + startTime + duration);
+                        
+                        osc.connect(gain);
+                        gain.connect(ctx.destination);
+                        osc.start(ctx.currentTime + startTime);
+                        osc.stop(ctx.currentTime + startTime + duration);
+                    };
+                    playNote(523.25, 0, 0.3); // C5
+                    playNote(659.25, 0.15, 0.4); // E5
+                    playNote(783.99, 0.3, 0.5); // G5
+                } catch(e) { console.log(e); }
+            },
+            playError: () => {
+                try {
+                    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(200, ctx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
+                    
+                    gain.gain.setValueAtTime(0.2, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.3);
+                    
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.3);
+                } catch(e) {}
+            }
+        };
+
+        // --- Icon Wrapper ---
+        const Icon = ({ name, className }) => {
+            const spanRef = useRef(null);
+            useEffect(() => {
+                if (spanRef.current && window.lucide) {
+                    spanRef.current.innerHTML = '';
+                    const i = document.createElement('i');
+                    i.setAttribute('data-lucide', name);
+                    if (className) i.setAttribute('class', className);
+                    spanRef.current.appendChild(i);
+                    window.lucide.createIcons({ root: spanRef.current });
+                }
+            }, [name, className]);
+            return <span ref={spanRef} className={`inline-flex items-center justify-center ${className || ''}`}></span>;
+        };
+
+        // --- SVGs for specific items ---
+        const VisualItem = ({ type, className }) => {
+            switch(type) {
+                case 'notepads': return <Icon name="clipboard-list" className={`text-blue-500 ${className}`} />;
+                case 'pencils': return <Icon name="pencil" className={`text-yellow-500 ${className}`} />;
+                case 'erasers': return <Icon name="eraser" className={`text-pink-500 ${className}`} />;
+                case 'calculators': return <Icon name="calculator" className={`text-slate-600 ${className}`} />;
+                case 'notebooks': return <Icon name="book" className={`text-green-600 ${className}`} />;
+                case 'stapler': return <Icon name="paperclip" className={`text-slate-800 ${className}`} />;
+                default: return <Icon name="package" className={`text-purple-500 ${className}`} />;
+            }
+        };
+
+        const SCENARIOS = [
+            {
+                id: 1,
+                item: "notepads",
+                article: "the",
+                verb: "are",
+                answer: "in the desk drawer",
+                distractors: ["on the shelf", "in the cabinet"]
+            },
+            {
+                id: 2,
+                item: "pencils",
+                article: "the",
+                verb: "are",
+                answer: "in a box on the shelf",
+                distractors: ["in the desk drawer", "under the calculators"]
+            },
+            {
+                id: 3,
+                item: "erasers",
+                article: "the",
+                verb: "are",
+                answer: "in the box, too",
+                distractors: ["in the cabinet", "on the desk"]
+            },
+            {
+                id: 4,
+                item: "calculators",
+                article: "the",
+                verb: "are",
+                answer: "in the cabinet",
+                distractors: ["in the desk drawer", "on the shelf"]
+            },
+            {
+                id: 5,
+                item: "notebooks",
+                article: "the",
+                verb: "are",
+                answer: "under the calculators",
+                distractors: ["on the desk", "in the box, too"]
+            },
+            {
+                id: 6,
+                item: "stapler",
+                article: "the",
+                verb: "is",
+                answer: "on the desk",
+                distractors: ["in the cabinet", "under the calculators"]
+            }
+        ];
+
+        function shuffle(array) {
+            let currentIndex = array.length, randomIndex;
+            while (currentIndex > 0) {
+                randomIndex = Math.floor(Math.random() * currentIndex);
+                currentIndex--;
+                [array[currentIndex], array[randomIndex]] = [array[randomIndex], array[currentIndex]];
+            }
+            return array;
+        }
+
+        function App() {
+            const [currentIdx, setCurrentIdx] = useState(0);
+            const [options, setOptions] = useState([]);
+            const [status, setStatus] = useState('playing'); // playing, correct-animating, incorrect
+            const [selectedAnswer, setSelectedAnswer] = useState(null);
+            const [score, setScore] = useState(0);
+
+            const current = SCENARIOS[currentIdx];
+
+            useEffect(() => {
+                // Initialize options when question changes
+                const allOptions = [current.answer, ...current.distractors];
+                setOptions(shuffle([...allOptions]));
+                setStatus('playing');
+                setSelectedAnswer(null);
+            }, [currentIdx]);
+
+            const handleSelect = (option) => {
+                if (status !== 'playing') return;
+                
+                setSelectedAnswer(option);
+
+                if (option === current.answer) {
+                    // Correct!
+                    setStatus('correct-animating');
+                    AudioEngine.playSuccess();
+                    setScore(s => s + 10);
+                    
+                    // Wait for animation to finish before moving on
+                    setTimeout(() => {
+                        advanceQuestion();
+                    }, 2000); // 2 seconds to enjoy the animation
+                } else {
+                    // Incorrect! Show correct answer immediately
+                    setStatus('incorrect');
+                    AudioEngine.playError();
+                    if ('vibrate' in navigator) navigator.vibrate([50, 50, 50]);
+                    
+                    // Wait briefly for student to read the correct answer, then advance
+                    setTimeout(() => {
+                        advanceQuestion();
+                    }, 2500);
+                }
+            };
+
+            const advanceQuestion = () => {
+                if (currentIdx < SCENARIOS.length - 1) {
+                    setCurrentIdx(prev => prev + 1);
+                } else {
+                    // Loop back or show end screen (looping for this exercise)
+                    setCurrentIdx(0);
+                }
+            };
+
+            return (
+                <div className="w-full h-full flex flex-col font-sans selection:bg-blue-200 relative">
+                    
+                    {/* TOP: Score & Progress Bar */}
+                    <div className="absolute top-0 left-0 w-full h-1 bg-slate-200 z-50">
+                        <div 
+                            className="h-full bg-blue-500 transition-all duration-500 ease-out" 
+                            style={{ width: `${((currentIdx) / SCENARIOS.length) * 100}%` }}
+                        ></div>
+                    </div>
+                    
+                    <div className="absolute top-2 right-4 z-40 bg-white/90 backdrop-blur px-3 py-1 rounded-full shadow-sm border border-slate-200 flex items-center gap-2">
+                        <Icon name="award" className="w-4 h-4 text-yellow-500" />
+                        <span className="font-black text-slate-700 text-sm">{score}</span>
+                    </div>
+
+                    {/* SECTION 1: The Memo Viewport (Top 45%) */}
+                    <div className="h-[45%] w-full bg-slate-800 p-4 md:p-6 flex flex-col items-center justify-center border-b-[6px] border-slate-900 shadow-inner overflow-hidden relative">
+                        
+                        {/* Decorative background elements */}
+                        <div className="absolute inset-0 opacity-10 pointer-events-none">
+                            <div className="absolute top-4 left-4 w-32 h-32 bg-white rounded-full blur-3xl"></div>
+                            <div className="absolute bottom-4 right-4 w-40 h-40 bg-blue-400 rounded-full blur-3xl"></div>
+                        </div>
+
+                        {/* The Actual Memo */}
+                        <div className="w-full max-w-sm h-full bg-white rounded-md shadow-2xl flex flex-col relative transform rotate-[-1deg] transition-transform hover:rotate-0 duration-300">
+                            
+                            {/* Memo Header */}
+                            <div className="w-full bg-sky-100 border-b-2 border-sky-200 p-3 flex justify-between items-end shrink-0">
+                                <div className="acme-logo text-xs md:text-sm">acme</div>
+                                <div className="memo-font text-slate-500 text-sm md:text-base">July 6, 2018</div>
+                            </div>
+                            
+                            {/* Memo Body (Scrollable if needed, but designed to fit) */}
+                            <div className="memo-paper flex-1 p-4 md:p-5 overflow-y-auto text-[13px] md:text-[15px] leading-relaxed text-slate-800">
+                                <p className="mb-2">Dear Ang,</p>
+                                <p className="mb-2">
+                                    Welcome to Acme Offices! The notepads are in the desk drawer. The pencils are in a box on the shelf. The erasers are in the box, too. The calculators are in the cabinet. The notebooks are under the calculators. The stapler is on the desk.
+                                </p>
+                                <p className="mt-4">
+                                    Sincerely,<br/>
+                                    <span className="memo-font text-blue-800 text-lg md:text-xl">Ms. Grant</span><br/>
+                                    <span className="text-xs text-slate-500 uppercase tracking-wider font-bold">Manager</span>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* SECTION 2: Employee Request (Middle 20%) */}
+                    <div className="h-[20%] w-full bg-slate-100 relative flex items-center justify-center border-b border-slate-200 z-20">
+                        
+                        {/* The animated flying item (only visible on correct answer) */}
+                        {status === 'correct-animating' && (
+                            <div className="anim-fly left-1/2 bottom-8 -translate-x-1/2">
+                                <VisualItem type={current.item} className="w-12 h-12" />
+                            </div>
+                        )}
+
+                        <div className="flex items-center gap-4 max-w-sm w-full px-4">
+                            {/* Employee Avatar */}
+                            <div className="w-16 h-16 rounded-full bg-indigo-100 border-4 border-indigo-200 flex items-center justify-center shrink-0 shadow-md relative overflow-hidden">
+                                <Icon name="user" className="w-10 h-10 text-indigo-500 mt-2" />
+                                {status === 'correct-animating' && (
+                                    <div className="absolute inset-0 bg-green-100/50 flex items-center justify-center anim-pop">
+                                        <Icon name="smile" className="w-10 h-10 text-green-600" />
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Speech Bubble */}
+                            <div className="flex-1 bg-white p-3 md:p-4 rounded-2xl rounded-tl-none shadow-sm border border-slate-200 relative">
+                                <div className="absolute -left-2 top-0 w-4 h-4 bg-white border-l border-b border-slate-200 transform rotate-45"></div>
+                                
+                                {status === 'correct-animating' ? (
+                                    <p className="font-black text-green-600 text-lg md:text-xl anim-pop">
+                                        Got it! Thank you!
+                                    </p>
+                                ) : (
+                                    <div>
+                                        <p className="text-slate-500 text-xs md:text-sm font-semibold uppercase tracking-wider mb-1">
+                                            Scanning for:
+                                        </p>
+                                        <p className="font-bold text-slate-800 text-base md:text-lg">
+                                            Where {current.verb} the <span className="text-blue-600 underline decoration-wavy decoration-blue-300 underline-offset-4">{current.item}</span>?
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {}
+                    <div className="flex-1 bg-white w-full p-4 md:p-6 flex flex-col justify-center shadow-[0_-10px_20px_rgba(0,0,0,0.03)] z-30">
+                        <div className="max-w-sm mx-auto w-full flex flex-col gap-3">
+                            
+                            {options.map((option, idx) => {
+                                // Determine styling based on game status
+                                let btnStyles = "bg-white border-2 border-slate-200 text-slate-700 hover:border-blue-400 hover:bg-blue-50 active:scale-95";
+                                
+                                if (status === 'incorrect') {
+                                    if (option === current.answer) {
+                                        // Highlight correct answer in green
+                                        btnStyles = "bg-green-50 border-2 border-green-500 text-green-700 anim-pop shadow-[0_0_15px_rgba(34,197,94,0.3)]";
+                                    } else if (option === selectedAnswer) {
+                                        // Highlight wrong selection in red and shake
+                                        btnStyles = "bg-red-50 border-2 border-red-500 text-red-700 anim-shake opacity-70";
+                                    } else {
+                                        // Fade out others
+                                        btnStyles = "bg-slate-50 border-2 border-slate-100 text-slate-400 opacity-50";
+                                    }
+                                } else if (status === 'correct-animating') {
+                                    if (option === current.answer) {
+                                        btnStyles = "bg-green-500 border-2 border-green-600 text-white shadow-lg transform scale-105";
+                                    } else {
+                                        btnStyles = "bg-white border-2 border-slate-100 text-slate-300 opacity-30";
+                                    }
+                                }
+
+                                return (
+                                    <button 
+                                        key={idx}
+                                        onClick={() => handleSelect(option)}
+                                        disabled={status !== 'playing'}
+                                        className={`w-full text-left px-5 py-4 rounded-xl font-bold text-base md:text-lg transition-all duration-300 shadow-sm flex items-center gap-3 ${btnStyles}`}
+                                    >
+                                        <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors
+                                            ${(status === 'incorrect' && option === current.answer) || (status === 'correct-animating' && option === current.answer) ? 'border-transparent bg-white/20' : 'border-slate-300'}
+                                        `}>
+                                            {((status === 'incorrect' || status === 'correct-animating') && option === current.answer) && (
+                                                <Icon name="check" className="w-4 h-4" />
+                                            )}
+                                        </div>
+                                        <span className="capitalize">{option}</span>
+                                    </button>
+                                );
+                            })}
+
+                        </div>
+                        
+                        {/* Instructional hint at the very bottom */}
+                        {status === 'playing' && (
+                            <p className="text-center mt-4 text-xs font-bold text-slate-400 uppercase tracking-widest">
+                                Read the memo above to find the answer
+                            </p>
+                        )}
+                        {status === 'incorrect' && (
+                            <p className="text-center mt-4 text-xs font-bold text-red-500 uppercase tracking-widest anim-pop">
+                                Look carefully at the memo!
+                            </p>
+                        )}
+                    </div>
+
+                </div>
+            );
+        }
+
+        const root = window.ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
